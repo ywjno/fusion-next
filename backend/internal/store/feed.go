@@ -13,11 +13,12 @@ import (
 // feedSelectColumns is the shared feed + fetch-state projection used by every
 // feed read. ListFeeds appends the two item-count aggregates on top of it.
 const feedSelectColumns = `f.id, f.group_id, f.name, f.link, f.site_url,
-	       f.suspended, f.proxy, f.refresh_interval_seconds, f.created_at, f.updated_at,
+	       f.suspended, f.proxy, f.auto_fetch_full_content, f.refresh_interval_seconds, f.created_at, f.updated_at,
 	       COALESCE(fs.etag, ''), COALESCE(fs.last_modified, ''), COALESCE(fs.cache_control, ''),
 	       COALESCE(fs.expires_at, 0), COALESCE(fs.last_checked_at, 0), COALESCE(fs.next_check_at, 0),
 	       COALESCE(fs.last_http_status, 0), COALESCE(fs.retry_after_until, 0), COALESCE(fs.last_success_at, 0),
-	       COALESCE(fs.last_error_at, 0), COALESCE(fs.last_error, ''), COALESCE(fs.consecutive_failures, 0)`
+	       COALESCE(fs.last_error_at, 0), COALESCE(fs.last_error, ''), COALESCE(fs.consecutive_failures, 0),
+	       g.auto_fetch_full_content AS group_auto_fetch_full_content`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -28,6 +29,8 @@ type rowScanner interface {
 func scanFeed(row rowScanner, withCounts bool) (*model.Feed, error) {
 	f := &model.Feed{}
 	var suspended int
+	var autoFetchFullContent sql.NullInt64
+	var groupAutoFetchFullContent sql.NullInt64
 	var refreshIntervalSeconds sql.NullInt64
 	dest := []any{
 		&f.ID,
@@ -37,6 +40,7 @@ func scanFeed(row rowScanner, withCounts bool) (*model.Feed, error) {
 		&f.SiteURL,
 		&suspended,
 		&f.Proxy,
+		&autoFetchFullContent,
 		&refreshIntervalSeconds,
 		&f.CreatedAt,
 		&f.UpdatedAt,
@@ -52,6 +56,7 @@ func scanFeed(row rowScanner, withCounts bool) (*model.Feed, error) {
 		&f.FetchState.LastErrorAt,
 		&f.FetchState.LastError,
 		&f.FetchState.ConsecutiveFailures,
+		&groupAutoFetchFullContent,
 	}
 	if withCounts {
 		dest = append(dest, &f.UnreadCount, &f.ItemCount)
@@ -60,6 +65,8 @@ func scanFeed(row rowScanner, withCounts bool) (*model.Feed, error) {
 		return nil, err
 	}
 	f.Suspended = intToBool(suspended)
+	f.AutoFetchFullContent = nullInt64ToBoolPtr(autoFetchFullContent)
+	f.GroupAutoFetchFullContent = nullInt64ToBoolPtr(groupAutoFetchFullContent)
 	if refreshIntervalSeconds.Valid {
 		f.RefreshIntervalSeconds = &refreshIntervalSeconds.Int64
 	}
@@ -74,11 +81,13 @@ func (s *Store) ListFeeds() ([]*model.Feed, error) {
 		FROM feeds f
 		LEFT JOIN feed_fetch_state fs ON fs.feed_id = f.id
 		LEFT JOIN items i ON i.feed_id = f.id
+		LEFT JOIN groups g ON g.id = f.group_id
 		GROUP BY f.id, f.group_id, f.name, f.link, f.site_url,
-		         f.suspended, f.proxy, f.refresh_interval_seconds, f.created_at, f.updated_at,
+		         f.suspended, f.proxy, f.auto_fetch_full_content, f.refresh_interval_seconds, f.created_at, f.updated_at,
 		         fs.etag, fs.last_modified, fs.cache_control, fs.expires_at, fs.last_checked_at,
 		         fs.next_check_at, fs.last_http_status, fs.retry_after_until, fs.last_success_at,
-		         fs.last_error_at, fs.last_error, fs.consecutive_failures
+		         fs.last_error_at, fs.last_error, fs.consecutive_failures,
+		         g.auto_fetch_full_content
 		ORDER BY f.id
 	`)
 	if err != nil {
@@ -102,6 +111,7 @@ func (s *Store) GetFeed(id int64) (*model.Feed, error) {
 		SELECT `+feedSelectColumns+`
 		FROM feeds f
 		LEFT JOIN feed_fetch_state fs ON fs.feed_id = f.id
+		LEFT JOIN groups g ON g.id = f.group_id
 		WHERE f.id = :id
 	`, sql.Named("id", id))
 	f, err := scanFeed(row, false)
@@ -123,6 +133,7 @@ func (s *Store) ListDueFeeds(now int64) ([]*model.Feed, error) {
 		SELECT `+feedSelectColumns+`
 		FROM feeds f
 		LEFT JOIN feed_fetch_state fs ON fs.feed_id = f.id
+		LEFT JOIN groups g ON g.id = f.group_id
 		WHERE f.suspended = 0 AND COALESCE(fs.next_check_at, 0) <= :now
 		ORDER BY f.id
 	`, sql.Named("now", now))
@@ -160,18 +171,23 @@ func (s *Store) NextWakeTime() (next int64, ok bool, err error) {
 	return null.Int64, true, nil
 }
 
-func (s *Store) CreateFeed(groupID int64, name, link, siteURL, proxy string, refreshIntervalSeconds *int64) (*model.Feed, error) {
+func (s *Store) CreateFeed(groupID int64, name, link, siteURL, proxy string, refreshIntervalSeconds *int64, autoFetchFullContent bool) (*model.Feed, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 
+	autoFetchValue := sql.NullInt64{Valid: false}
+	if autoFetchFullContent {
+		autoFetchValue = sql.NullInt64{Int64: 1, Valid: true}
+	}
 	result, err := tx.Exec(`
-		INSERT INTO feeds (group_id, name, link, site_url, proxy, refresh_interval_seconds)
-		VALUES (:group_id, :name, :link, :site_url, :proxy, :refresh_interval_seconds)
+		INSERT INTO feeds (group_id, name, link, site_url, proxy, refresh_interval_seconds, auto_fetch_full_content)
+		VALUES (:group_id, :name, :link, :site_url, :proxy, :refresh_interval_seconds, :auto_fetch_full_content)
 	`, sql.Named("group_id", groupID), sql.Named("name", name), sql.Named("link", link),
-		sql.Named("site_url", siteURL), sql.Named("proxy", proxy), sql.Named("refresh_interval_seconds", refreshIntervalSeconds))
+		sql.Named("site_url", siteURL), sql.Named("proxy", proxy), sql.Named("refresh_interval_seconds", refreshIntervalSeconds),
+		sql.Named("auto_fetch_full_content", autoFetchValue))
 	if err != nil {
 		return nil, err
 	}
@@ -239,6 +255,7 @@ type UpdateFeedParams struct {
 	// are set.
 	RefreshIntervalSeconds *int64
 	ClearRefreshInterval   bool
+	AutoFetchFullContent   *bool
 }
 
 // UpdateFeed performs partial update of feed fields using a single dynamic UPDATE query.
@@ -269,6 +286,10 @@ func (s *Store) UpdateFeed(id int64, params UpdateFeedParams) error {
 	if params.Proxy != nil {
 		setClauses = append(setClauses, "proxy = :proxy")
 		args = append(args, sql.Named("proxy", *params.Proxy))
+	}
+	if params.AutoFetchFullContent != nil {
+		setClauses = append(setClauses, "auto_fetch_full_content = :auto_fetch_full_content")
+		args = append(args, sql.Named("auto_fetch_full_content", boolPtrToNullInt64(params.AutoFetchFullContent)))
 	}
 	switch {
 	case params.ClearRefreshInterval:

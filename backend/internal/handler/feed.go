@@ -26,6 +26,7 @@ type createFeedRequest struct {
 	SiteURL                string `json:"site_url"`
 	Proxy                  string `json:"proxy"`
 	RefreshIntervalSeconds *int64 `json:"refresh_interval_seconds"`
+	AutoFetchFullContent   bool   `json:"auto_fetch_full_content"`
 }
 
 type updateFeedRequest struct {
@@ -34,7 +35,8 @@ type updateFeedRequest struct {
 	Link                   *string `json:"link"`
 	SiteURL                *string `json:"site_url"`
 	Suspended              *bool   `json:"suspended"`
-	Proxy                  *string `json:"proxy"`
+	AutoFetchFullContent   *bool   `json:"auto_fetch_full_content"`
+	Proxy                  *string `json:"proxy"` // Empty string clears proxy
 	RefreshIntervalSeconds *int64  `json:"refresh_interval_seconds"`
 }
 
@@ -160,7 +162,7 @@ func (h *Handler) createFeed(c *gin.Context) {
 		return
 	}
 
-	feed, err := h.store.CreateFeed(req.GroupID, req.Name, req.Link, req.SiteURL, req.Proxy, refreshInterval)
+	feed, err := h.store.CreateFeed(req.GroupID, req.Name, req.Link, req.SiteURL, req.Proxy, refreshInterval, req.AutoFetchFullContent)
 	if err != nil {
 		internalError(c, err, "create feed")
 		return
@@ -226,6 +228,9 @@ func (h *Handler) updateFeed(c *gin.Context) {
 		} else {
 			params.RefreshIntervalSeconds = req.RefreshIntervalSeconds
 		}
+	}
+	if req.AutoFetchFullContent != nil {
+		params.AutoFetchFullContent = req.AutoFetchFullContent
 	}
 
 	if err := h.store.UpdateFeed(id, params); err != nil {

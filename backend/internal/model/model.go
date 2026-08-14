@@ -2,10 +2,11 @@ package model
 
 // Group represents a feed group.
 type Group struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	CreatedAt int64  `json:"created_at"`
-	UpdatedAt int64  `json:"updated_at"`
+	ID                   int64  `json:"id"`
+	Name                 string `json:"name"`
+	AutoFetchFullContent *bool  `json:"auto_fetch_full_content"`
+	CreatedAt            int64  `json:"created_at"`
+	UpdatedAt            int64  `json:"updated_at"`
 }
 
 // Feed represents an RSS/Atom feed.
@@ -18,6 +19,7 @@ type Feed struct {
 	Suspended              bool   `json:"suspended"`
 	Proxy                  string `json:"proxy,omitempty"`
 	RefreshIntervalSeconds *int64 `json:"refresh_interval_seconds,omitempty"`
+	AutoFetchFullContent   *bool  `json:"auto_fetch_full_content"`
 	CreatedAt              int64  `json:"created_at"`
 	UpdatedAt              int64  `json:"updated_at"`
 
@@ -25,6 +27,11 @@ type Feed struct {
 
 	UnreadCount int64 `json:"unread_count"`
 	ItemCount   int64 `json:"item_count"`
+
+	// GroupAutoFetchFullContent is the owning group's setting, loaded by the
+	// store for internal priority resolution (feed > group > system). It is
+	// never serialized.
+	GroupAutoFetchFullContent *bool `json:"-"`
 }
 
 // FeedFetchState stores runtime pull metadata for a feed.
@@ -58,15 +65,16 @@ type FeedFetchState struct {
 
 // Item represents a feed item.
 type Item struct {
-	ID        int64  `json:"id"`
-	FeedID    int64  `json:"feed_id"`
-	GUID      string `json:"guid"`
-	Title     string `json:"title"`
-	Link      string `json:"link"`
-	Content   string `json:"content"`
-	PubDate   int64  `json:"pub_date"`
-	Unread    bool   `json:"unread"`
-	CreatedAt int64  `json:"created_at"`
+	ID          int64  `json:"id"`
+	FeedID      int64  `json:"feed_id"`
+	GUID        string `json:"guid"`
+	Title       string `json:"title"`
+	Link        string `json:"link"`
+	Content     string `json:"content"`
+	FullContent string `json:"full_content"`
+	PubDate     int64  `json:"pub_date"`
+	Unread      bool   `json:"unread"`
+	CreatedAt   int64  `json:"created_at"`
 }
 
 // Settings holds the user's synced preferences. A nil field means the user

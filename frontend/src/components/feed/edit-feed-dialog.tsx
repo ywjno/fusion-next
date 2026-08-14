@@ -33,6 +33,7 @@ import { useGroups } from "@/queries/groups";
 import { useUpdateFeed, useDeleteFeed } from "@/queries/feeds";
 import { useAppInfo } from "@/queries/app";
 import type { UpdateFeedRequest } from "@/lib/api";
+import { AutoFetchField } from "@/components/feed/auto-fetch-field";
 import { toast } from "sonner";
 import { useI18n } from "@/lib/i18n";
 import {
@@ -57,6 +58,7 @@ export function EditFeedDialog() {
   const [proxy, setProxy] = useState("");
   const [suspended, setSuspended] = useState(false);
   const [refreshInterval, setRefreshInterval] = useState<string>("");
+  const [autoFetchValue, setAutoFetchValue] = useState<boolean | null | undefined>(undefined);
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
@@ -88,6 +90,7 @@ export function EditFeedDialog() {
       // live global fallback, and an untouched save sends nothing.
       const stored = editingFeed.refresh_interval_seconds;
       setRefreshInterval(stored && stored > 0 ? stored.toString() : "");
+      setAutoFetchValue(undefined);
       setIsAdvancedOpen(!!editingFeed.proxy || stored != null);
       setIsMobileErrorTooltipOpen(false);
     }
@@ -100,6 +103,7 @@ export function EditFeedDialog() {
     setProxy("");
     setSuspended(false);
     setRefreshInterval("");
+    setAutoFetchValue(undefined);
     setIsAdvancedOpen(false);
     setIsDeleteOpen(false);
   };
@@ -156,6 +160,11 @@ export function EditFeedDialog() {
       if (selected !== (stored && stored > 0 ? stored : globalPullInterval)) {
         request.refresh_interval_seconds =
           selected === globalPullInterval ? 0 : selected;
+      }
+
+      const newAutoFetch = autoFetchValue !== undefined ? autoFetchValue : editingFeed.auto_fetch_full_content;
+      if (newAutoFetch !== editingFeed.auto_fetch_full_content) {
+        request.auto_fetch_full_content = newAutoFetch;
       }
 
       if (Object.keys(request).length === 0) {
@@ -325,6 +334,11 @@ export function EditFeedDialog() {
                 onCheckedChange={setSuspended}
               />
             </div>
+
+            <AutoFetchField
+              value={autoFetchValue !== undefined ? autoFetchValue : editingFeed?.auto_fetch_full_content}
+              onChange={setAutoFetchValue}
+            />
 
             {/* Advanced Section */}
             <Collapsible open={isAdvancedOpen} onOpenChange={setIsAdvancedOpen}>
