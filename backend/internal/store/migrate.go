@@ -25,6 +25,10 @@ func (s *Store) migrate() error {
 		return fmt.Errorf("create migrations table: %w", err)
 	}
 
+	if err := s.repairLegacyForkFullContentMigration(); err != nil {
+		return fmt.Errorf("repair legacy fork migration: %w", err)
+	}
+
 	applied, err := s.getAppliedVersions()
 	if err != nil {
 		return fmt.Errorf("get applied versions: %w", err)
